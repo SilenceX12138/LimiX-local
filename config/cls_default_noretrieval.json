@@ -1,9 +1,7 @@
 [
   {
     "RebalanceFeatureDistribution": {
-      "worker_tags": [
-        "quantile_uniform_10"
-      ],
+      "worker_tags": ["quantile_uniform_10"],
       "discrete_flag": false,
       "original_flag": true,
       "svd_tag": "svd"
@@ -26,9 +24,7 @@
   },
   {
     "RebalanceFeatureDistribution": {
-      "worker_tags": [
-        "quantile_uniform_10"
-      ],
+      "worker_tags": ["quantile_uniform_10"],
       "discrete_flag": false,
       "original_flag": true,
       "svd_tag": "svd"
@@ -51,9 +47,7 @@
   },
   {
     "RebalanceFeatureDistribution": {
-      "worker_tags": [
-        null
-      ],
+      "worker_tags": [null],
       "discrete_flag": true,
       "original_flag": false,
       "svd_tag": null
@@ -76,9 +70,7 @@
   },
   {
     "RebalanceFeatureDistribution": {
-      "worker_tags": [
-        null
-      ],
+      "worker_tags": [null],
       "discrete_flag": true,
       "original_flag": false,
       "svd_tag": null
