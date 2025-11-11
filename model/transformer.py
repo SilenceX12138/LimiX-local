@@ -1,39 +1,41 @@
+from typing import Any, Literal
+
 import torch
 import torch.nn as nn
-from model.layer import EncoderBaseLayer, MLP, LayerStack
-from typing import Any, Literal
-from model.encoders import get_x_encoder, get_cls_y_encoder, get_reg_y_encoder, preprocesss_4_x
 from torch.amp import autocast
+
+from model.encoders import get_cls_y_encoder, get_reg_y_encoder, get_x_encoder, preprocesss_4_x
+from model.layer import EncoderBaseLayer, LayerStack
 
 
 class FeaturesTransformer(nn.Module):
     def __init__(
-                self,
-                *,
-                preprocess_config_x:dict[str, Any],
-                encoder_config_x:dict[str, Any],
-                encoder_config_y:dict[str, Any],
-                decoder_config:dict[str, Any],
-                nlayers:int,
-                nhead: int, 
-                embed_dim: int, 
-                hid_dim:int,
-                feature_positional_embedding_type:Literal['none','subortho'] = 'subortho',
-                mask_prediction: bool = False,
-                features_per_group:int = 2,
-                dropout: float=0,
-                pre_norm: bool=False,
-                activation: str='gelu',
-                layer_norm_eps: float=1e-5,
-                device: torch.device|None=None,
-                dtype: torch.dtype|None=None,
-                recompute_attn: bool=False,
-                mlp_use_residual:bool=False,
-                layer_arch: str = 'fmfmsm',
-                **layer_kwargs:Any
-                ):
+        self,
+        *,
+        preprocess_config_x: dict[str, Any],
+        encoder_config_x: dict[str, Any],
+        encoder_config_y: dict[str, Any],
+        decoder_config: dict[str, Any],
+        nlayers: int,
+        nhead: int,
+        embed_dim: int,
+        hid_dim: int,
+        feature_positional_embedding_type: Literal["none", "subortho"] = "subortho",
+        mask_prediction: bool = False,
+        features_per_group: int = 2,
+        dropout: float = 0,
+        pre_norm: bool = False,
+        activation: str = "gelu",
+        layer_norm_eps: float = 1e-5,
+        device: torch.device | None = None,
+        dtype: torch.dtype | None = None,
+        recompute_attn: bool = False,
+        mlp_use_residual: bool = False,
+        layer_arch: str = "fmfmsm",
+        **layer_kwargs: Any,
+    ):
         super().__init__()
-        
+
         self.preprocess_config_x = preprocess_config_x
         self.encoder_config_x = encoder_config_x
         self.encoder_config_y = encoder_config_y
@@ -61,106 +63,102 @@ class FeaturesTransformer(nn.Module):
             nhead=self.nhead,
             dropout=self.dropout,
             pre_norm=self.pre_norm,
-            activation=self.activation, # type: ignore
+            activation=self.activation,  # type: ignore
             layer_norm_eps=self.layer_norm_eps,
             device=self.device,
             dtype=self.dtype,
             recompute_attn=self.recompute_attn,
             mlp_use_residual=self.mlp_use_residual,
-            layer_arch=self.layer_arch, # type: ignore
-            **layer_kwargs
+            layer_arch=self.layer_arch,  # type: ignore
+            **layer_kwargs,
         )
 
-        self.encoder_x = get_x_encoder( **encoder_config_x)
+        self.encoder_x = get_x_encoder(**encoder_config_x)
         self.cls_y_encoder = get_cls_y_encoder(**encoder_config_y)
         self.reg_y_encoder = get_reg_y_encoder(**encoder_config_y)
 
         self.transformer_encoder = LayerStack([layer_creator() for _ in range(self.nlayers)])
-        self.encoder_out_norm = nn.LayerNorm(self.embed_dim, eps=1e-5, elementwise_affine=False) if pre_norm else nn.Identity()
+        self.encoder_out_norm = (
+            nn.LayerNorm(self.embed_dim, eps=1e-5, elementwise_affine=False) if pre_norm else nn.Identity()
+        )
 
         self.cls_y_decoder = nn.Sequential(
-                                            nn.Linear(self.embed_dim, self.hid_dim),
-                                            nn.GELU(),
-                                            nn.Linear(self.hid_dim, decoder_config['num_classes']),
-                                            )
-        
+            nn.Linear(self.embed_dim, self.hid_dim),
+            nn.GELU(),
+            nn.Linear(self.hid_dim, decoder_config["num_classes"]),
+        )
+
         self.reg_y_decoder = nn.Sequential(
-                                        nn.Linear(self.embed_dim, self.hid_dim),
-                                        nn.LayerNorm(self.hid_dim),
-                                        nn.GELU(),
-                                        nn.Linear(self.hid_dim, 1),
-                                        )
+            nn.Linear(self.embed_dim, self.hid_dim),
+            nn.LayerNorm(self.hid_dim),
+            nn.GELU(),
+            nn.Linear(self.hid_dim, 1),
+        )
         self.feature_decoder = nn.Sequential(
-                                        nn.Linear(self.embed_dim, self.hid_dim),
-                                        nn.LayerNorm(self.hid_dim),
-                                        nn.GELU(),
-                                        nn.Linear(self.hid_dim, self.features_per_group),
-                                        )
-        
+            nn.Linear(self.embed_dim, self.hid_dim),
+            nn.LayerNorm(self.hid_dim),
+            nn.GELU(),
+            nn.Linear(self.hid_dim, self.features_per_group),
+        )
+
         if feature_positional_embedding_type == "learned":
             self.feature_positional_embedding = nn.Embedding(1_000, self.embed_dim)
         elif feature_positional_embedding_type == "subspace":
             self.feature_positional_embedding = nn.Linear(self.embed_dim // 4, self.embed_dim)
         elif feature_positional_embedding_type == "subortho":
             self.feature_positional_embedding = nn.Linear(self.embed_dim // 4, self.embed_dim)
-        
+
         self.x_preprocess = preprocesss_4_x(**preprocess_config_x)
 
-
-    def forward(self, x: torch.Tensor, 
-                y: torch.Tensor, 
-                eval_pos: int, 
-                y_type: torch.Tensor = None,
-                task_type: Literal['reg', 'cls'] = 'cls',
-                calculate_sample_attention: bool = False,
-                calculate_feature_attention: bool = False,
-                **kwargs
-                ) -> torch.Tensor | dict[str, torch.Tensor] | tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
-        '''
-            x: The input x, which includes both train x and test x, Shape: [batch, sequence, feature]
-            y: The input y, which includes both train y and test y, Shape: [batch, label]
-            eval_pos: Train x and train y split point
-            task_type: Type of task, options: cls(classification), reg(regression)
-        '''
+    def forward(
+        self,
+        x: torch.Tensor,
+        y: torch.Tensor,
+        eval_pos: int,
+        y_type: torch.Tensor = None,
+        task_type: Literal["reg", "cls"] = "cls",
+        calculate_sample_attention: bool = False,
+        calculate_feature_attention: bool = False,
+        **kwargs,
+    ) -> torch.Tensor | dict[str, torch.Tensor] | tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+        """
+        x: The input x, which includes both train x and test x, Shape: [batch, sequence, feature]
+        y: The input y, which includes both train y and test y, Shape: [batch, label]
+        eval_pos: Train x and train y split point
+        task_type: Type of task, options: cls(classification), reg(regression)
+        """
         assert x is not None and y is not None, "x and y must not be none"
         assert eval_pos > 0, "eval_pos must be a positive number"
-        assert len(x.shape)==3, "x must be [Batch, seq, Feature]"
-        assert len(y.shape)==2, "y must be [Batch, label]"
-        assert eval_pos < x.shape[1] and eval_pos <= y.shape[1], "The split point between train x and test x must be less than the feature dimension of x, and less than or equal to the label dimension of y"
-        
+        assert len(x.shape) == 3, "x must be [Batch, seq, Feature]"
+        assert len(y.shape) == 2, "y must be [Batch, label]"
+        assert (
+            eval_pos < x.shape[1] and eval_pos <= y.shape[1]
+        ), "The split point between train x and test x must be less than the feature dimension of x, and less than or equal to the label dimension of y"
+
         batch_size, seq_len, num_feature = x.shape
-        x = {'data':x, 'mask':torch.isnan(x).to(torch.int32).to(x.device)}
-        y = {'data':y}
-        
-        feature_to_add = num_feature%self.features_per_group
+        x = {"data": x, "mask": torch.isnan(x).to(torch.int32).to(x.device)}
+        y = {"data": y}
+
+        feature_to_add = num_feature % self.features_per_group
         if feature_to_add > 0:
             # Extend the feature dimension of x when it is insufficient
             for k in x:
                 x[k] = torch.cat(
-                    (
-                        x[k],
-                        torch.zeros(
-                            batch_size,
-                            seq_len,
-                            feature_to_add,
-                            device=x[k].device,
-                            dtype=x[k].dtype
-                        )
-                    ),
-                    dim=-1
+                    (x[k], torch.zeros(batch_size, seq_len, feature_to_add, device=x[k].device, dtype=x[k].dtype)),
+                    dim=-1,
                 )
         for k in x:
-            x[k] = x[k].reshape(batch_size, seq_len, x[k].shape[2]//self.features_per_group, self.features_per_group)
-        x['eval_pos'] = eval_pos
+            x[k] = x[k].reshape(batch_size, seq_len, x[k].shape[2] // self.features_per_group, self.features_per_group)
+        x["eval_pos"] = eval_pos
         preprocessed_x = self.x_preprocess(x)
         preprocessed_x = self.process_4_x(preprocessed_x)
         x_encoder_result = self.encoder_x(preprocessed_x)
-        x_emb_result = x_encoder_result['data']
-        
+        x_emb_result = x_encoder_result["data"]
+
         for k in y:
             # Extend the label dimension of y when it is insufficient
             y[k] = y[k].unsqueeze(-1)
-            if y[k].shape[1] < x['data'].shape[1]:
+            if y[k].shape[1] < x["data"].shape[1]:
                 y[k] = torch.cat(
                     (
                         y[k],
@@ -173,36 +171,41 @@ class FeaturesTransformer(nn.Module):
                             dtype=y[k].dtype,
                         ),
                     ),
-                    dim=1
+                    dim=1,
                 )
         # Mask the test y
         y["data"][:, eval_pos:] = torch.nan
-        
-        if task_type == 'cls':
-            y_type =  torch.zeros_like(y['data'], device=y['data'].device)
+
+        if task_type == "cls":
+            y_type = torch.zeros_like(y["data"], device=y["data"].device)
         else:
-            y_type =  torch.ones_like(y['data'], device=y['data'].device)
-            
+            y_type = torch.ones_like(y["data"], device=y["data"].device)
+
         embedded_y = self.mixed_y_embedding(y, y_type=y_type, eval_pos=eval_pos)
 
         if torch.isnan(embedded_y).any():
             raise ValueError("embedded_y contains NaN values; please add a NanEncoder in the encoder")
-        
+
         embedded_x = self.add_embeddings(x_emb_result)
         embedded_all = torch.cat((embedded_x, embedded_y.unsqueeze(2)), dim=2)
         if torch.isnan(embedded_all).any():
             raise ValueError("embedded_all contains NaN values; please add a NanEncoder in the encoder")
         if calculate_sample_attention or calculate_feature_attention:
-            return self.transformer_encoder(embedded_all, feature_atten_mask=None, eval_pos=eval_pos,
-                                            calculate_sample_attention=calculate_sample_attention,
-                                            calculate_feature_attention=calculate_feature_attention, **kwargs)
+            return self.transformer_encoder(
+                embedded_all,
+                feature_atten_mask=None,
+                eval_pos=eval_pos,
+                calculate_sample_attention=calculate_sample_attention,
+                calculate_feature_attention=calculate_feature_attention,
+                **kwargs,
+            )
         else:
             pass
         encoder_out = self.transformer_encoder(embedded_all, feature_atten_mask=None, eval_pos=eval_pos, **kwargs)[0]
         encoder_out = self.encoder_out_norm(encoder_out)
-        
+
         test_encoder_out = encoder_out[:, eval_pos:, -1]
-        test_y_type = y_type[:,eval_pos:]
+        test_y_type = y_type[:, eval_pos:]
         encoder_out_4_feature = encoder_out[:, :, :-1, :]
         if self.mask_prediction:
             cls_output, reg_output = self.y_decoder(test_encoder_out, test_y_type)
@@ -216,25 +219,24 @@ class FeaturesTransformer(nn.Module):
                     "features_per_group": self.x_preprocess[3].num_features,
                     "num_used_features": self.x_preprocess[3].valid_feature_num,
                     "mean_for_normalization": self.x_preprocess[2].mean,
-                    "std_for_normalization": self.x_preprocess[2].std
-                }
+                    "std_for_normalization": self.x_preprocess[2].std,
+                },
             }
         else:
             cls_output, reg_output = self.y_decoder(test_encoder_out, test_y_type)
-            if task_type=="cls":
+            if task_type == "cls":
                 output_decoded = cls_output
             else:
                 output_decoded = reg_output
-            
+
         return output_decoded
 
-    
-    def mixed_y_embedding(self, y:dict, y_type:torch.Tensor, eval_pos:int):
-        y = y['data']
+    def mixed_y_embedding(self, y: dict, y_type: torch.Tensor, eval_pos: int):
+        y = y["data"]
         batch_size, seq_len, y_num = y.shape
         y_flat = y.reshape(-1)
         y_type_flat = y_type.reshape(-1)
-        
+
         idx = torch.arange(len(y_flat), device=y.device)
         idx_cls = idx[y_type_flat == 0]
         idx_reg = idx[y_type_flat == 1]
@@ -243,17 +245,17 @@ class FeaturesTransformer(nn.Module):
 
         y_cls = y_cls.reshape(-1, seq_len, y_num)
         y_reg = y_reg.reshape(-1, seq_len, y_num)
-        y_cls = {'data': y_cls, 'eval_pos':eval_pos}
-        y_reg = {'data': y_reg, 'eval_pos':eval_pos}
+        y_cls = {"data": y_cls, "eval_pos": eval_pos}
+        y_reg = {"data": y_reg, "eval_pos": eval_pos}
 
         cls_y_emb = self.cls_y_encoder(y_cls) if len(idx_cls) > 0 else None
         reg_y_emb = self.reg_y_encoder(y_reg) if len(idx_reg) > 0 else None
-        cls_y_emb = cls_y_emb['data'] if cls_y_emb is not None else None
-        reg_y_emb = reg_y_emb['data'] if reg_y_emb is not None else None
-        
+        cls_y_emb = cls_y_emb["data"] if cls_y_emb is not None else None
+        reg_y_emb = reg_y_emb["data"] if reg_y_emb is not None else None
+
         emb_size = self.embed_dim
         out = torch.empty(len(y_flat), emb_size, dtype=torch.float16, device=y_flat.device)
-        if cls_y_emb is not None:            
+        if cls_y_emb is not None:
             cls_y_emb_flat = cls_y_emb.reshape(-1, emb_size)
             out.index_put_((idx_cls,), cls_y_emb_flat)
 
@@ -263,15 +265,15 @@ class FeaturesTransformer(nn.Module):
 
         output = out.reshape(batch_size, seq_len, emb_size)
         return output
-    
-    def process_4_x(self, data:dict):
-        x_input = data['data']
-        mask = data['mask'].to(torch.bool)
-        x_input = torch.where(mask, float('nan'), x_input)
-        data['data'] = x_input
+
+    def process_4_x(self, data: dict):
+        x_input = data["data"]
+        mask = data["mask"].to(torch.bool)
+        x_input = torch.where(mask, float("nan"), x_input)
+        data["data"] = x_input
         return data
-    
-    def add_embeddings(self, x:torch.Tensor):
+
+    def add_embeddings(self, x: torch.Tensor):
         if self.feature_positional_embedding_type == "subortho":
             with autocast(device_type=x.device.type, enabled=False):
                 embs = torch.randn(
@@ -280,19 +282,19 @@ class FeaturesTransformer(nn.Module):
                     dtype=torch.float32,
                 )
                 torch.nn.init.orthogonal_(embs)
-            embs =self.feature_positional_embedding(embs.to(x.dtype))
+            embs = self.feature_positional_embedding(embs.to(x.dtype))
             x += embs[None, None]
         elif self.feature_positional_embedding_type is None or self.feature_positional_embedding_type == "none":
             embs = None
         else:
             raise ValueError(f"Unknown feature_positional_embedding_type={self.feature_positional_embedding_type}")
         return x
-    
+
     def y_decoder(self, test_encoder_out, test_y_type):
         _, seq_len, emb_size = test_encoder_out.shape
         flat_test_encoder_out = test_encoder_out.reshape(-1, emb_size)
         flat_test_y_type = test_y_type.reshape(-1)
-        
+
         idx = torch.arange(len(flat_test_encoder_out), device=flat_test_encoder_out.device)
         idx_cls = idx[flat_test_y_type == 0]
         idx_reg = idx[flat_test_y_type == 1]
@@ -306,4 +308,3 @@ class FeaturesTransformer(nn.Module):
         reg_y = self.reg_y_decoder(reg_y_encoder_out)
 
         return cls_y, reg_y
-    

@@ -12,7 +12,9 @@ class RelabelRetrievalY:
         self.y_train = y_train.cpu().numpy()
         self.label_encoders = [LabelEncoder() for i in range(y_train.shape[0])]
 
-    def transform_y(self, ):
+    def transform_y(
+        self,
+    ):
         for i in range(self.y_train.shape[0]):
             self.y_train[i] = np.expand_dims(self.label_encoders[i].fit_transform(self.y_train[i].ravel()), axis=1)
         self.label_y = self.y_train.copy().astype(np.int32)
@@ -37,19 +39,25 @@ class RelabelRetrievalY:
             result[i] = reverse_output
         return result
 
-def find_top_K_indice(sample_attention: torch.Tensor | np.ndarray, threshold: float = 0.5, mixed_method: str = "max",
-                      retrieval_len: int = 200, device: str | torch.device = "cuda"):
+
+def find_top_K_indice(
+    sample_attention: torch.Tensor | np.ndarray,
+    threshold: float = 0.5,
+    mixed_method: str = "max",
+    retrieval_len: int = 200,
+    device: str | torch.device = "cuda",
+):
     """
-        Finds the indices of the largest elements in each row such that their sum
-        is at least `threshold` of the total sum of that row.
+    Finds the indices of the largest elements in each row such that their sum
+    is at least `threshold` of the total sum of that row.
 
-        Args:
-            tensor (torch.Tensor): A 2D tensor with values between 0 and 1.
+    Args:
+        tensor (torch.Tensor): A 2D tensor with values between 0 and 1.
 
-        Returns:
-            list[torch.Tensor[int]]: A list where each element is a list of column indices
-                             for the corresponding row in the input tensor.
-        """
+    Returns:
+        list[torch.Tensor[int]]: A list where each element is a list of column indices
+                         for the corresponding row in the input tensor.
+    """
     num_test_sample, num_train_sample = sample_attention.shape
     result_indices = []
 
@@ -81,7 +89,9 @@ def find_top_K_indice(sample_attention: torch.Tensor | np.ndarray, threshold: fl
             try:
                 num_elements_needed = torch.nonzero(sufficient_indices_mask, as_tuple=True)[0][0].item() + 1
                 if mixed_method == "max":
-                    num_elements_needed = min(max(num_elements_needed, retrieval_len), 2000)#max retrieval sample is 2000
+                    num_elements_needed = min(
+                        max(num_elements_needed, retrieval_len), 2000
+                    )  # max retrieval sample is 2000
                 else:
                     num_elements_needed = min(num_elements_needed, retrieval_len)
             except IndexError:
@@ -117,10 +127,12 @@ def find_top_K_class(X: torch.Tensor, num_class: int = 10):
     return all_indices_flat
 
 
-if __name__ == '__main__':
-    y_train = torch.tensor([[[7],[7],[8], [5]],[[4], [3],[3], [6]]])
-    output = np.array([[0.2, 2, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1],
-                       [0.2, 2, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]],dtype=np.float32)
+if __name__ == "__main__":
+    y_train = torch.tensor([[[7], [7], [8], [5]], [[4], [3], [3], [6]]])
+    output = np.array(
+        [[0.2, 2, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1], [0.2, 2, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]],
+        dtype=np.float32,
+    )
 
     relabel = RelabelRetrievalY(y_train)
     y_train, label_y = relabel.transform_y()

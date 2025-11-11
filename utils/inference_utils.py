@@ -1,16 +1,12 @@
-import argparse
 import json
-import logging
-import os
-from datetime import datetime
 
 import numpy as np
 import torch
-from sklearn.metrics import roc_auc_score, accuracy_score, f1_score, log_loss
+from sklearn.metrics import accuracy_score, f1_score, log_loss, roc_auc_score
 from torch.utils.data import DistributedSampler
 
 
-def auc_metric(target, pred, multi_class='ovo', numpy=False):
+def auc_metric(target, pred, multi_class="ovo", numpy=False):
     lib = np if numpy else torch
     try:
         if not numpy:
@@ -44,7 +40,7 @@ def calculate_result(y_test_encoded, y_pred_proba):
     print(f"✅ Accuracy = {acc:.4f}")
 
     # --- F1 Score ---
-    f1 = f1_score(y_test_encoded, y_pred_label, average='macro' if len(np.unique(y_test_encoded)) > 2 else 'binary')
+    f1 = f1_score(y_test_encoded, y_pred_label, average="macro" if len(np.unique(y_test_encoded)) > 2 else "binary")
     print(f"✅ F1 Score = {f1:.4f}")
 
     # --- Cross Entropy / LogLoss ---
@@ -66,7 +62,7 @@ def calculate_result(y_test_encoded, y_pred_proba):
             confidences = y_prob if y_prob.ndim == 1 else y_prob[:, 1]
             predictions = (confidences >= 0.5).astype(int)
 
-        accuracies = (predictions == y_true)
+        accuracies = predictions == y_true
 
         for i in range(n_bins):
             bin_lower = bin_boundaries[i]
@@ -85,9 +81,6 @@ def calculate_result(y_test_encoded, y_pred_proba):
     return acc, final_auc, f1, ce, ece
 
 
-
-
-
 def generate_infenerce_config(args):
     retrieval_config = dict(
         use_retrieval=False,
@@ -100,76 +93,93 @@ def generate_infenerce_config(args):
     )
 
     config_list = [
-        dict(RebalanceFeatureDistribution=dict(worker_tags=["quantile"], discrete_flag=False, original_flag=True,
-                                               svd_tag="svd"),
-             CategoricalFeatureEncoder=dict(encoding_strategy="ordinal_strict_feature_shuffled"),
-             FeatureShuffler=dict(mode="shuffle"),
-             retrieval_config=retrieval_config,
-             ),
-        dict(RebalanceFeatureDistribution=dict(worker_tags=["quantile"], discrete_flag=False, original_flag=True,
-                                               svd_tag="svd"),
-             CategoricalFeatureEncoder=dict(encoding_strategy="ordinal_strict_feature_shuffled"),
-             FeatureShuffler=dict(mode="shuffle"), retrieval_config=retrieval_config,
-             ),
-        dict(RebalanceFeatureDistribution=dict(worker_tags=[None], discrete_flag=True, original_flag=False,
-                                               svd_tag=None),
-             CategoricalFeatureEncoder=dict(encoding_strategy="numeric"),
-             FeatureShuffler=dict(mode="shuffle"),
-             retrieval_config=retrieval_config,
-             ),
-        dict(RebalanceFeatureDistribution=dict(worker_tags=[None], discrete_flag=True, original_flag=False,
-                                               svd_tag=None),
-             CategoricalFeatureEncoder=dict(encoding_strategy="numeric"),
-             FeatureShuffler=dict(mode="shuffle"),
-             retrieval_config=retrieval_config)
+        dict(
+            RebalanceFeatureDistribution=dict(
+                worker_tags=["quantile"], discrete_flag=False, original_flag=True, svd_tag="svd"
+            ),
+            CategoricalFeatureEncoder=dict(encoding_strategy="ordinal_strict_feature_shuffled"),
+            FeatureShuffler=dict(mode="shuffle"),
+            retrieval_config=retrieval_config,
+        ),
+        dict(
+            RebalanceFeatureDistribution=dict(
+                worker_tags=["quantile"], discrete_flag=False, original_flag=True, svd_tag="svd"
+            ),
+            CategoricalFeatureEncoder=dict(encoding_strategy="ordinal_strict_feature_shuffled"),
+            FeatureShuffler=dict(mode="shuffle"),
+            retrieval_config=retrieval_config,
+        ),
+        dict(
+            RebalanceFeatureDistribution=dict(
+                worker_tags=[None], discrete_flag=True, original_flag=False, svd_tag=None
+            ),
+            CategoricalFeatureEncoder=dict(encoding_strategy="numeric"),
+            FeatureShuffler=dict(mode="shuffle"),
+            retrieval_config=retrieval_config,
+        ),
+        dict(
+            RebalanceFeatureDistribution=dict(
+                worker_tags=[None], discrete_flag=True, original_flag=False, svd_tag=None
+            ),
+            CategoricalFeatureEncoder=dict(encoding_strategy="numeric"),
+            FeatureShuffler=dict(mode="shuffle"),
+            retrieval_config=retrieval_config,
+        ),
     ]
 
-    with open(args.inference_config_path, 'w') as f:
+    with open(args.inference_config_path, "w") as f:
         json.dump(config_list, f)
 
 
-def sample_inferece_params(rng:np.random.Generator, sample_num:int=2, repeat_num:int=2):
+def sample_inferece_params(rng: np.random.Generator, sample_num: int = 2, repeat_num: int = 2):
     from hyperopt import hp
     from hyperopt.pyll import stochastic
 
     search_space = {
-        "RebalanceFeatureDistribution":{
-            "worker_tags": hp.choice("worker_tags", [["logNormal"], 
-                                                     ["quantile_uniform_10"],
-                                                     ["quantile_uniform_5"],
-                                                     ["quantile_uniform_all_data"],
-                                                     ["power"],
-                                                     ["quantile_norm_10"],
-                                                     ["quantile_norm_5"],
-                                                     ["quantile_norm_all_data"],
-                                                     ["norm_and_kdi"],
-                                                     ["none"],
-                                                     ["robust"],
-                                                     ["kdi_uni"],
-                                                     ["kdi_alpha_0.3"],
-                                                     ["kdi_alpha_3.0"],
-                                                     ["kdi_norm"],
-                                                     ["power", "quantile_uniform_5"],
-                                                     ["kdi", "quantile_uniform_5"]]),
+        "RebalanceFeatureDistribution": {
+            "worker_tags": hp.choice(
+                "worker_tags",
+                [
+                    ["logNormal"],
+                    ["quantile_uniform_10"],
+                    ["quantile_uniform_5"],
+                    ["quantile_uniform_all_data"],
+                    ["power"],
+                    ["quantile_norm_10"],
+                    ["quantile_norm_5"],
+                    ["quantile_norm_all_data"],
+                    ["norm_and_kdi"],
+                    ["none"],
+                    ["robust"],
+                    ["kdi_uni"],
+                    ["kdi_alpha_0.3"],
+                    ["kdi_alpha_3.0"],
+                    ["kdi_norm"],
+                    ["power", "quantile_uniform_5"],
+                    ["kdi", "quantile_uniform_5"],
+                ],
+            ),
             "discrete_flag": hp.choice("discrete_flag", [True, False]),
             "original_flag": hp.choice("original_flag", [True, False]),
-            "svd_tag": hp.choice("svd_tag", ["svd", None])
+            "svd_tag": hp.choice("svd_tag", ["svd", None]),
         },
-
         "CategoricalFeatureEncoder": {
-            "encoding_strategy": hp.choice("encoding_strategy", ["ordinal_strict_feature_shuffled", 
-                                                                 "ordinal",
-                                                                 "ordinal_strict_feature_shuffled",
-                                                                 "ordinal_shuffled",
-                                                                 "onehot",
-                                                                 "numeric",
-                                                                 "none",]),
+            "encoding_strategy": hp.choice(
+                "encoding_strategy",
+                [
+                    "ordinal_strict_feature_shuffled",
+                    "ordinal",
+                    "ordinal_strict_feature_shuffled",
+                    "ordinal_shuffled",
+                    "onehot",
+                    "numeric",
+                    "none",
+                ],
+            ),
         },
-        "FeatureShuffler": {
-            "mode": hp.choice("mode", ["shuffle", "rotate"])
-        },
+        "FeatureShuffler": {"mode": hp.choice("mode", ["shuffle", "rotate"])},
         "FingerprintFeatureEncoder": hp.choice("FingerprintFeatureEncoder", [True, False]),
-        "PolynomialInteractionGenerator":{
+        "PolynomialInteractionGenerator": {
             "max_interaction_features": hp.choice("max_interaction_features", [None, 50])
         },
         "retrieval_config": {
@@ -179,17 +189,17 @@ def sample_inferece_params(rng:np.random.Generator, sample_num:int=2, repeat_num
             "calculate_sample_attention": False,
             "subsample_ratio": 0.7,
             "subsample_type": "sample",
-            "use_type": "mixed"
-        }
+            "use_type": "mixed",
+        },
     }
     if rng.random() > 0.5:
         search_space["PolynomialInteractionGenerator"] = {
             "max_interaction_features": hp.choice("max_interaction_features", [None, 50])
         }
-    
+
     base_search_space = {
         "softmax_temperature": hp.choice("softmax_temperature", [0.75, 0.8, 0.9, 0.95, 1.0]),
-        "seed": hp.uniformint("seed", 0, 1000000)
+        "seed": hp.uniformint("seed", 0, 1000000),
     }
 
     hyperopt_configs = []
@@ -202,6 +212,7 @@ def sample_inferece_params(rng:np.random.Generator, sample_num:int=2, repeat_num
 
     return hyperopt_configs, base_config
 
+
 class NonPaddingDistributedSampler(DistributedSampler):
     def __init__(self, dataset, num_replicas=None, rank=None, shuffle=False):
         super().__init__(dataset, num_replicas=num_replicas, rank=rank, shuffle=shuffle)
@@ -210,8 +221,9 @@ class NonPaddingDistributedSampler(DistributedSampler):
 
     def __iter__(self):
         indices = list(range(len(self.dataset)))
-        indices = indices[self.rank:self.total_size:self.num_replicas]
+        indices = indices[self.rank : self.total_size : self.num_replicas]
         return iter(indices)
+
 
 def swap_rows_back(tensor, indices):
     """
@@ -227,7 +239,3 @@ def swap_rows_back(tensor, indices):
     for i, idx in enumerate(indices):
         inverse_indices[idx] = i
     return tensor[inverse_indices]
-
-if __name__ == "__main__":
-    args = init_args()
-    generate_infenerce_config(args)

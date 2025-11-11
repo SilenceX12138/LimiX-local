@@ -1,95 +1,106 @@
 import os
+from typing import List, Literal
 
 import numpy as np
 import pandas as pd
 import torch
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import MinMaxScaler, LabelEncoder
-from torch.utils.data import DataLoader, Dataset
-from tqdm import tqdm
-from typing import List, Literal
+from sklearn.preprocessing import LabelEncoder
+from torch.utils.data import Dataset
 
 
 class TabularInferenceDataset(Dataset):
     """
-        A PyTorch Dataset for tabular data inference scenarios.
+    A PyTorch Dataset for tabular data inference scenarios.
 
-        This dataset is designed to provide data for inference tasks where
-        you might have a fixed training set and varying test samples, optionally
-        selecting the training set based on relevance (retrieval) for each test sample.
-        When retrieval is used, each test sample (or step) is paired with a specific,
-        potentially unique, subset of the training data. When retrieval is not used,
-        it's assumed a single, fixed training set is used for all test samples.
+    This dataset is designed to provide data for inference tasks where
+    you might have a fixed training set and varying test samples, optionally
+    selecting the training set based on relevance (retrieval) for each test sample.
+    When retrieval is used, each test sample (or step) is paired with a specific,
+    potentially unique, subset of the training data. When retrieval is not used,
+    it's assumed a single, fixed training set is used for all test samples.
+    """
+
+    def __init__(
+        self,
+        X_train: torch.Tensor,
+        y_train: torch.Tensor,
+        X_test: torch.Tensor,
+        attention_score: np.ndarray | torch.Tensor = None,
+        retrieval_len: int = 2000,
+        use_retrieval: bool = True,
+        use_cluster: bool = False,
+        cluster_num: int = None,
+        use_threshold: bool = False,
+        mixed_method: str = "max",
+        threshold: float = None,
+    ):
         """
+        Initializes the TabularInferenceDataset.
 
-    def __init__(self,
-                 X_train: torch.Tensor,
-                 y_train: torch.Tensor,
-                 X_test: torch.Tensor,
-                 attention_score: np.ndarray | torch.Tensor = None,
-                 retrieval_len: int = 2000,
-                 use_retrieval: bool = True,
-                 use_cluster: bool = False,
-                 cluster_num: int = None,
-                 use_threshold: bool = False,
-                 mixed_method: str = "max",
-                 threshold: float = None
-                 ):
+        Args:
+            X_train (torch.Tensor): The full set of input training features.
+                                    Shape: (num_train_samples, ...).
+            y_train (torch.Tensor): The full set of corresponding training labels.
+                                    Shape: (num_train_samples, ...).
+            X_test (torch.Tensor): The set of input features for inference/test samples.
+                                   Shape: (num_test_samples, ...).
+            attention_score (np.ndarray, optional): Pre-computed attention scores
+                                                    for retrieval logic. Shape depends
+                                                    on implementation, e.g., Shape: (num_samples_in_X_train,num_samples_in_X_test).
+                                                    Required if use_retrieval is True.
+            retrieval_len (int, optional): The number of top training samples to select
+                                           based on attention scores for each test sample.
+                                           Used only if use_retrieval is True.
+            use_retrieval (bool, optional): Flag to determine data preparation strategy.
+                                            If True, uses attention scores to select relevant training data
+                                            for each test sample.
+                                            If False, assumes a fixed training set is used for all.
+            use_cluster (bool, optional): Flag to determine data preparation strategy.
+                                            If True, uses cluster to select relevant training data
+                                            for each test sample.
+            cluster_num (int, optional): The number of clusters to use.
         """
-                Initializes the TabularInferenceDataset.
-
-                Args:
-                    X_train (torch.Tensor): The full set of input training features.
-                                            Shape: (num_train_samples, ...).
-                    y_train (torch.Tensor): The full set of corresponding training labels.
-                                            Shape: (num_train_samples, ...).
-                    X_test (torch.Tensor): The set of input features for inference/test samples.
-                                           Shape: (num_test_samples, ...).
-                    attention_score (np.ndarray, optional): Pre-computed attention scores
-                                                            for retrieval logic. Shape depends
-                                                            on implementation, e.g., Shape: (num_samples_in_X_train,num_samples_in_X_test).
-                                                            Required if use_retrieval is True.
-                    retrieval_len (int, optional): The number of top training samples to select
-                                                   based on attention scores for each test sample.
-                                                   Used only if use_retrieval is True.
-                    use_retrieval (bool, optional): Flag to determine data preparation strategy.
-                                                    If True, uses attention scores to select relevant training data
-                                                    for each test sample.
-                                                    If False, assumes a fixed training set is used for all.
-                    use_cluster (bool, optional): Flag to determine data preparation strategy.
-                                                    If True, uses cluster to select relevant training data
-                                                    for each test sample.
-                    cluster_num (int, optional): The number of clusters to use.
-                """
-        self.init_dataset(X_train, y_train, X_test, attention_score, retrieval_len, use_retrieval, use_cluster,
-                          cluster_num, use_threshold,mixed_method, threshold)
+        self.init_dataset(
+            X_train,
+            y_train,
+            X_test,
+            attention_score,
+            retrieval_len,
+            use_retrieval,
+            use_cluster,
+            cluster_num,
+            use_threshold,
+            mixed_method,
+            threshold,
+        )
         # The number of inference steps equals the number of test samples
         self.max_steps = self.X_test.shape[0]
         self.use_retrieval = use_retrieval
 
     def __len__(self):
         """
-                Returns the number of steps/items in the dataset.
-                Returns:
-                    int: The number of steps, which corresponds to the size of the first dimension
-                         of the generated X_test tensor.
-                """
+        Returns the number of steps/items in the dataset.
+        Returns:
+            int: The number of steps, which corresponds to the size of the first dimension
+                 of the generated X_test tensor.
+        """
         return self.max_steps
 
     def __getitem__(self, idx: int) -> dict[str, list]:
         """
-                Retrieves a single item (data for one inference step) by index.
+        Retrieves a single item (data for one inference step) by index.
 
-                Args:
-                    idx (int): The index of the test sample/step to retrieve.
+        Args:
+            idx (int): The index of the test sample/step to retrieve.
 
-                Returns:
-                    dict[str, torch.Tensor]: A dictionary containing the data needed for this inference step.
-                                             If `use_retrieval` is True, it includes the specific
-                                             `X_train`, `y_train`, and `X_test` for this step.
-                                             If `use_retrieval` is False, it only includes `X_test`,
-                                             as a fixed training set is assumed.
-                """
+        Returns:
+            dict[str, torch.Tensor]: A dictionary containing the data needed for this inference step.
+                                     If `use_retrieval` is True, it includes the specific
+                                     `X_train`, `y_train`, and `X_test` for this step.
+                                     If `use_retrieval` is False, it only includes `X_test`,
+                                     as a fixed training set is assumed.
+        """
         if self.use_retrieval:
             # Return the specific training data selected for this test sample
             return dict(
@@ -106,72 +117,92 @@ class TabularInferenceDataset(Dataset):
                 X_test=self.X_test[idx],
             )
 
-    def init_dataset(self,
-                     X_train: torch.Tensor,
-                     y_train: torch.Tensor,
-                     X_test: torch.Tensor,
-                     attention_score:torch.Tensor = None,
-                     train_len: int = 2000,
-                     use_retrieval: bool = False,
-                     use_cluster: bool = False,
-                     cluster_num: int = None,
-                     use_threshold: bool = False,
-                     mixed_method: str = "max",
-                     threshold: float = None
-                     ):
-        #TODO jianshengli Confirm the dimensions of each tensor
+    def init_dataset(
+        self,
+        X_train: torch.Tensor,
+        y_train: torch.Tensor,
+        X_test: torch.Tensor,
+        attention_score: torch.Tensor = None,
+        train_len: int = 2000,
+        use_retrieval: bool = False,
+        use_cluster: bool = False,
+        cluster_num: int = None,
+        use_threshold: bool = False,
+        mixed_method: str = "max",
+        threshold: float = None,
+    ):
+        # TODO jianshengli Confirm the dimensions of each tensor
         if use_retrieval:
             if use_cluster:
                 if use_threshold:
-                    top_k_indices = find_top_K_indice(attention_score, threshold=threshold, mixed_method=mixed_method,retrieval_len=train_len)
+                    top_k_indices = find_top_K_indice(
+                        attention_score, threshold=threshold, mixed_method=mixed_method, retrieval_len=train_len
+                    )
                     cluster_num = min(cluster_num, len(top_k_indices))
-                    cluster_train_sample_indices, cluster_test_sample_indices = cluster_test_data(top_k_indices,
-                                                                                                  cluster_num)
-                    self.X_train = torch.cat([X_train[x_iter].unsqueeze(0) for x_iter in cluster_train_sample_indices.values()],dim=0)
-                    self.y_train = torch.cat([y_train[x_iter].unsqueeze(0) for x_iter in cluster_train_sample_indices.values()],dim=0)
-                    self.X_test = torch.cat([X_test[x_iter].unsqueeze(0) for x_iter in cluster_test_sample_indices.values()],dim=0)
+                    cluster_train_sample_indices, cluster_test_sample_indices = cluster_test_data(
+                        top_k_indices, cluster_num
+                    )
+                    self.X_train = torch.cat(
+                        [X_train[x_iter].unsqueeze(0) for x_iter in cluster_train_sample_indices.values()], dim=0
+                    )
+                    self.y_train = torch.cat(
+                        [y_train[x_iter].unsqueeze(0) for x_iter in cluster_train_sample_indices.values()], dim=0
+                    )
+                    self.X_test = torch.cat(
+                        [X_test[x_iter].unsqueeze(0) for x_iter in cluster_test_sample_indices.values()], dim=0
+                    )
                 else:
-                    top_k_indices = torch.argsort(attention_score)[:, -min(train_len, X_train.shape[0]):]
+                    top_k_indices = torch.argsort(attention_score)[:, -min(train_len, X_train.shape[0]) :]
                     cluster_num = min(cluster_num, len(top_k_indices))
-                    cluster_train_sample_indices, cluster_test_sample_indices = cluster_test_data(top_k_indices,
-                                                                                                  cluster_num)
-                    self.X_train = torch.cat([X_train[x_iter].unsqueeze(0) for x_iter in cluster_train_sample_indices.values()],dim=0)
-                    self.y_train = torch.cat([y_train[x_iter].unsqueeze(0) for x_iter in cluster_train_sample_indices.values()],dim=0)
-                    self.X_test = torch.cat([X_test[x_iter].unsqueeze(0) for x_iter in cluster_test_sample_indices.values()],dim=0)
+                    cluster_train_sample_indices, cluster_test_sample_indices = cluster_test_data(
+                        top_k_indices, cluster_num
+                    )
+                    self.X_train = torch.cat(
+                        [X_train[x_iter].unsqueeze(0) for x_iter in cluster_train_sample_indices.values()], dim=0
+                    )
+                    self.y_train = torch.cat(
+                        [y_train[x_iter].unsqueeze(0) for x_iter in cluster_train_sample_indices.values()], dim=0
+                    )
+                    self.X_test = torch.cat(
+                        [X_test[x_iter].unsqueeze(0) for x_iter in cluster_test_sample_indices.values()], dim=0
+                    )
             else:
                 if use_threshold:
-                    top_k_indices = find_top_K_indice(attention_score, threshold=threshold, mixed_method=mixed_method,retrieval_len=train_len)
+                    top_k_indices = find_top_K_indice(
+                        attention_score, threshold=threshold, mixed_method=mixed_method, retrieval_len=train_len
+                    )
                 else:
-                    top_k_indices = torch.argsort(attention_score)[:, -min(train_len, X_train.shape[0]):]
+                    top_k_indices = torch.argsort(attention_score)[:, -min(train_len, X_train.shape[0]) :]
                 self.X_train = torch.cat([X_train[x_iter].unsqueeze(0) for x_iter in top_k_indices], dim=0)
-                self.y_train = torch.cat([y_train[y_iter].unsqueeze(0) for y_iter in top_k_indices], dim=0).unsqueeze(-1)
+                self.y_train = torch.cat([y_train[y_iter].unsqueeze(0) for y_iter in top_k_indices], dim=0).unsqueeze(
+                    -1
+                )
                 self.X_test = X_test
 
         else:
             self.X_test = X_test
 
 
-
 def cluster_test_data(top_k_indices: torch.Tensor | List[torch.Tensor], k_groups, cluster_method="overlap"):
     """
-        Clusters test samples based on their top-k training data indices.
-        Handles variable-length 1D tensors in a list.
+    Clusters test samples based on their top-k training data indices.
+    Handles variable-length 1D tensors in a list.
 
-        Args:
-            top_k_indices (torch.Tensor or List[torch.Tensor]):
-                - If Tensor: shape (n_test_samples, k) - fixed k.
-                - If List[Tensor]: List of 1D tensors, shape (k_i,). k_i can vary.
-                                   List length is n_test_samples.
-            k_groups (int): The number of clusters.
-            cluster_method (str): "overlap" for unique union, else raw indices.
+    Args:
+        top_k_indices (torch.Tensor or List[torch.Tensor]):
+            - If Tensor: shape (n_test_samples, k) - fixed k.
+            - If List[Tensor]: List of 1D tensors, shape (k_i,). k_i can vary.
+                               List length is n_test_samples.
+        k_groups (int): The number of clusters.
+        cluster_method (str): "overlap" for unique union, else raw indices.
 
-        Returns:
-            Tuple[clusters_unions, clusters_sample_indices]:
-            - clusters_unions (dict): {cluster_id: union_indices_tensor}
-            - clusters_sample_indices (dict): {cluster_id: indices_tensor}. These indices
-                                              refer to the position in the original
-                                              list/tensor of test samples.
-        """
+    Returns:
+        Tuple[clusters_unions, clusters_sample_indices]:
+        - clusters_unions (dict): {cluster_id: union_indices_tensor}
+        - clusters_sample_indices (dict): {cluster_id: indices_tensor}. These indices
+                                          refer to the position in the original
+                                          list/tensor of test samples.
+    """
     is_list_input = False
 
     if isinstance(top_k_indices, list):
@@ -200,7 +231,7 @@ def cluster_test_data(top_k_indices: torch.Tensor | List[torch.Tensor], k_groups
         flattened_indices = top_k_indices.flatten()
 
     unique_indices = torch.unique(flattened_indices)
-    num_unique = len(unique_indices)
+    # num_unique = len(unique_indices)
 
     index_to_col = {idx.item(): i for i, idx in enumerate(unique_indices)}
 
@@ -228,22 +259,17 @@ def cluster_test_data(top_k_indices: torch.Tensor | List[torch.Tensor], k_groups
         if all_rows_list:
             all_rows = torch.cat(all_rows_list)
             all_cols = torch.cat(all_cols_list)
-            data = torch.ones(len(all_rows), dtype=torch.float,device="cuda")
+            data = torch.ones(len(all_rows), dtype=torch.float, device="cuda")
 
             indices = torch.stack([all_rows, all_cols]).to("cuda")
             binary_matrix_sparse = torch.sparse_coo_tensor(
-                indices, data,
-                size=(n_test_samples, len(index_to_col))
+                indices, data, size=(n_test_samples, len(index_to_col))
             ).coalesce()
-
 
         else:
             indices = torch.empty((2, 0), dtype=torch.float)
             data = torch.empty(0, dtype=torch.float)
-            binary_matrix_sparse= torch.sparse_coo_tensor(
-                indices, data,
-                size=(n_test_samples, len(index_to_col))
-            )
+            binary_matrix_sparse = torch.sparse_coo_tensor(indices, data, size=(n_test_samples, len(index_to_col)))
     else:
         if top_k_indices.is_cuda:
             indices_tensor = top_k_indices.cpu()
@@ -255,22 +281,17 @@ def cluster_test_data(top_k_indices: torch.Tensor | List[torch.Tensor], k_groups
         flat_indices = indices_tensor.flatten()
         cols = mapping_array[flat_indices.long()]
 
-        rows = torch.repeat_interleave(
-            torch.arange(n_test_samples, dtype=torch.float),
-            k_fixed
-        )
+        rows = torch.repeat_interleave(torch.arange(n_test_samples, dtype=torch.float), k_fixed)
 
-        data = torch.ones(n_test_samples * k_fixed, dtype=torch.float,device="cuda")
+        data = torch.ones(n_test_samples * k_fixed, dtype=torch.float, device="cuda")
 
         indices = torch.stack([rows, cols]).to("cuda")
         binary_matrix_sparse = torch.sparse_coo_tensor(
-            indices, data,
-            size=(n_test_samples, len(index_to_col))
+            indices, data, size=(n_test_samples, len(index_to_col))
         ).coalesce()
 
     # Create sparse tensor (assuming GPU usage as per original code)
     # Check if we have any data to create the tensor
-
 
     # --- Compute overlap matrix ---
     binary_dense = binary_matrix_sparse.to_dense()
@@ -355,9 +376,7 @@ def gpu_kmeans(data, k, max_iters=100, tol=1e-4):
 
         labels = torch.argmin(distances, dim=1)
 
-        new_centroids = torch.stack([
-            data_dense[labels == i].mean(dim=0) for i in range(k)
-        ])
+        new_centroids = torch.stack([data_dense[labels == i].mean(dim=0) for i in range(k)])
 
         if torch.norm(new_centroids - centroids) < tol:
             break
@@ -366,10 +385,13 @@ def gpu_kmeans(data, k, max_iters=100, tol=1e-4):
 
     return labels
 
-def fix_data_shape(X:torch.Tensor,data_type:Literal["feature","label"]="feature",batch_size:int=1):
+
+def fix_data_shape(X: torch.Tensor, data_type: Literal["feature", "label"] = "feature", batch_size: int = 1):
     assert torch.is_tensor(X) or X is None, f"X should be torch.Tensor, but got {X.type()}"
     if batch_size != 1:
-        print(f"fix data with batch_size={batch_size}, please confirm the data shape is (batch_size, seq_len, feature_dim) (feature) or (batch_size, seq_len) (label)")
+        print(
+            f"fix data with batch_size={batch_size}, please confirm the data shape is (batch_size, seq_len, feature_dim) (feature) or (batch_size, seq_len) (label)"
+        )
         return X
     # fix data shape to (batch_size, seq_len, feature_dim) or (batch_size, seq_len)
 
@@ -379,21 +401,23 @@ def fix_data_shape(X:torch.Tensor,data_type:Literal["feature","label"]="feature"
         elif X.dim() == 3:
             return X
         else:
-            raise ValueError(f"feature should be 2D or 3D tensor with shape (batch_size, seq_len, feature_dim) or (seq_len, feature_dim), but got {X.dim()}D tensor")
+            raise ValueError(
+                f"feature should be 2D or 3D tensor with shape (batch_size, seq_len, feature_dim) or (seq_len, feature_dim), but got {X.dim()}D tensor"
+            )
     elif data_type == "label":
-        X=X.squeeze()
+        X = X.squeeze()
         if X.dim() == 1:
             return X.unsqueeze(0)
         else:
-            raise ValueError(f"label should be tensor with shape (batch_size, seq_len, ...) or (seq_len, ...), but got feature_dim>1")
+            raise ValueError(
+                "label should be tensor with shape (batch_size, seq_len, ...) or (seq_len, ...), but got feature_dim>1"
+            )
 
 
-
-
-def load_data(data_root,folder):
+def load_data(data_root, folder):
     le = LabelEncoder()
-    train_path = os.path.join(data_root,folder, folder + '_train.csv')
-    test_path = os.path.join(data_root,folder, folder + '_test.csv')
+    train_path = os.path.join(data_root, folder, folder + "_train.csv")
+    test_path = os.path.join(data_root, folder, folder + "_test.csv")
     if os.path.exists(train_path):
         train_df = pd.read_csv(train_path)
         if os.path.exists(test_path):
@@ -405,12 +429,12 @@ def load_data(data_root,folder):
     X_test = test_df.iloc[:, :-1]
     y_test = test_df.iloc[:, -1]
     for col in X_train.columns:
-        if X_train[col].dtype == 'object':
+        if X_train[col].dtype == "object":
             try:
                 le = LabelEncoder()
                 X_train[col] = le.fit_transform(X_train[col])
                 X_test[col] = le.transform(X_test[col])
-            except Exception as e:
+            except Exception:
                 X_train = X_train.drop(columns=[col])
                 X_test = X_test.drop(columns=[col])
     y_train = le.fit_transform(y_train)
@@ -419,11 +443,11 @@ def load_data(data_root,folder):
     trainX = np.asarray(trainX, dtype=np.float32)
     trainy = np.asarray(trainy, dtype=np.int64)
 
-
     testX, testy = X_test, y_test
     testX = np.asarray(testX, dtype=np.float32)
     testy = np.asarray(testy, dtype=np.int64)
     return trainX, trainy, testX, testy
-if __name__ == '__main__':
-    pass
 
+
+if __name__ == "__main__":
+    pass
